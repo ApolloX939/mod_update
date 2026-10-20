@@ -14,6 +14,25 @@ listing the conflicting files) and the mod is rolled back to the commit it was
 on, with your local changes restored, so it's exactly what was running before.
 If the pull fails, local changes are popped back and nothing changes.
 
+## Installing a mod
+
+`/update install <git url> [<folder>]` clones a repo into the server's mods
+folder and makes sure everything in it belongs to `1000:1000` (the user the
+containers run as). The folder defaults to the repo name without `.git` and
+must be a valid mod name (letters, digits and `_`), so give one for a repo
+like `my-mod`.
+
+- The url must be `https://host/owner/repo`, `git@host:owner/repo` or
+  `ssh://git@host/owner/repo`. Local paths and git's command-running
+  transports (`ext::`) are refused. Submodules are cloned too.
+- It refuses an existing folder, and removes a failed clone.
+- If the server runs as root, it `chown`s the files; as 1000:1000 it already
+  owns what it cloned. If neither gives `1000:1000`, it says so, with the
+  `chown` to run on the host.
+- The mod isn't loaded yet: enable `load_mod_<folder> = true` in the world's
+  `world.mt` and restart the server. A mod that needs a private repo needs
+  ssh keys the server user can use.
+
 ## Branches
 
 - `/update <name> branch` lists the current branch, and the local and remote

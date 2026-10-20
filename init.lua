@@ -3,6 +3,7 @@
 -- /update <name> pr <number|url> applies a pull request as local changes,
 -- /update <name> unpr <number> undoes it, /update <name> prs lists them.
 -- /update <name> branch lists branches, /update <name> branch <branch> switches.
+-- /update install <url> [<folder>] git clones a new mod into the mods folder.
 --
 -- Running git needs os.execute, which the mod sandbox removes. This mod must
 -- be listed in secure.trusted_mods so it can get the insecure environment.
@@ -24,6 +25,7 @@ local io_open = ie.io.open
 local UPDATE_SCRIPT = modpath .. "/update.sh"
 local PR_SCRIPT = modpath .. "/pr.sh"
 local BRANCH_SCRIPT = modpath .. "/branch.sh"
+local INSTALL_SCRIPT = modpath .. "/install.sh"
 local POLL_INTERVAL = 0.5 -- seconds
 local TIMEOUT = 300       -- seconds before we stop waiting on git
 
@@ -48,9 +50,14 @@ local RESULTS = {
     [18] = { level = "error", msg = "no such branch" },
     [19] = { level = "error", msg = "git checkout failed, nothing changed" },
     [20] = { level = "error", msg = "could not fetch the remotes, and that branch isn't known here" },
+    [21] = { level = "error", msg = "that folder already exists" },
+    [22] = { level = "error", msg = "git clone failed" },
+    [23] = { level = "error", msg = "cloned, but the files aren't owned by 1000:1000 and couldn't be changed" },
+    [24] = { level = "error", msg = "the mods folder isn't writable by the server user" },
 }
 
 local USAGE = "Usage: /update <mod_name|game_id> [pr <number|url> | unpr <number> | prs | branch [<branch>]]"
+    .. " or /update install <git url> [<folder>]"
 
 core.register_privilege("mod_update", {
     description = "Can update mods and the game from git with /update",
@@ -136,9 +143,82 @@ local function poll(job)
     core.after(POLL_INTERVAL, poll, job)
 end
 
+-- Runs script (with the folder and args) in the background for a player.
+-- Returns what the chat command returns.
+local function start_job(name, what, key, script, path, args)
+    local job = {
+        what = what,
+        key = key,
+        player = name,
+        out = os_tmpname(),
+        status = os_tmpname(),
+        waited = 0,
+    }
+    -- tmpname creates the status file; clear it so we only see the real exit code.
+    os_remove(job.status)
+
+    -- Run in the background so a slow pull doesn't freeze the server.
+    local quoted = { shell_quote(script), shell_quote(path) }
+    for _, a in ipairs(args) do
+        quoted[#quoted + 1] = shell_quote(a)
+    end
+    local cmd = ("(sh %s > %s 2>&1; echo $? > %s.tmp && mv %s.tmp %s) &"):format(
+        table.concat(quoted, " "),
+        shell_quote(job.out),
+        shell_quote(job.status), shell_quote(job.status), shell_quote(job.status))
+
+    local ok = os_execute(cmd)
+    if ok ~= 0 and ok ~= true then
+        os_remove(job.out)
+        return false, "Failed to start git (is git installed in the image?)"
+    end
+
+    running[key] = true
+    core.log("action", ("[%s] %s started /update %s (%s)"):format(modname, name, what, path))
+    core.after(POLL_INTERVAL, poll, job)
+    return true, "[update] Running: " .. what .. "..."
+end
+
+-- Folder names a clone can go in; mod names are [a-z0-9_].
+local function folder_of(url, given)
+    local folder = given or url:match("([^/:]+)/*$") or ""
+    return (folder:gsub("%.git$", ""))
+end
+
+-- /update install <url> [<folder>]: git clones a mod into the mods folder.
+local function install(name, url, given, count)
+    if not url or count > 3 then
+        return false, "Usage: /update install <git url> [<folder>]"
+    end
+    -- https:// or ssh (git@host:owner/repo). Not file paths, and not git's
+    -- command-running transports.
+    local ok_url = url:match("^https://[%w%.%-]+/[%w%._%-/~]+$")
+        or url:match("^git@[%w%.%-]+:[%w%._%-/~]+$")
+        or url:match("^ssh://git@[%w%.%-]+/[%w%._%-/~]+$")
+    if not ok_url or url:find("..", 1, true) then
+        return false, "Expected an https:// or git@host:owner/repo url, got: " .. url
+    end
+    local folder = folder_of(url, given)
+    if not folder:match("^[%w_]+$") then
+        return false, "Can't make a mod folder name from that (use letters, digits and _): "
+            .. (folder ~= "" and folder or "?")
+    end
+    local mods = modpath:match("^(.*)/[^/]+$")
+    if not mods then
+        return false, "Can't find the mods folder"
+    end
+    local key = mods .. "/" .. folder
+    if running[key] then
+        return false, "Already installing that"
+    end
+    -- install.sh <mods_dir> <folder> <url>: start_job passes the folder first.
+    return start_job(name, "install " .. folder, key, INSTALL_SCRIPT, mods, { folder, url })
+end
+
 core.register_chatcommand("update", {
-    params = "<mod_name|game_id> [pr <number|url> | unpr <number> | prs | branch [<branch>]]",
-    description = "Update a mod or the game from git (stash local changes, pull, pop them back),"
+    params = "<mod_name|game_id> [pr <number|url> | unpr <number> | prs | branch [<branch>]]"
+        .. " | install <git url> [<folder>]",
+    description = "Install a mod from a git url, or update a mod or the game from git (stash local changes, pull, pop them back),"
         .. " apply/undo/list pull requests applied as local changes, or list/switch branches",
     privs = { mod_update = true },
     func = function(name, param)
@@ -147,6 +227,9 @@ core.register_chatcommand("update", {
             words[#words + 1] = w
         end
         local mod, action, arg = words[1], words[2], words[3]
+        if mod == "install" then
+            return install(name, words[2], words[3], #words)
+        end
         if not mod or #words > 3 then
             return false, USAGE .. " (this game is '" .. game.id .. "')"
         end
@@ -194,36 +277,6 @@ core.register_chatcommand("update", {
             return false, "Another /update on that repo is already running"
         end
 
-        local job = {
-            what = what,
-            key = key,
-            player = name,
-            out = os_tmpname(),
-            status = os_tmpname(),
-            waited = 0,
-        }
-        -- tmpname creates the status file; clear it so we only see the real exit code.
-        os_remove(job.status)
-
-        -- Run in the background so a slow pull doesn't freeze the server.
-        local quoted = { shell_quote(script), shell_quote(path) }
-        for _, a in ipairs(args) do
-            quoted[#quoted + 1] = shell_quote(a)
-        end
-        local cmd = ("(sh %s > %s 2>&1; echo $? > %s.tmp && mv %s.tmp %s) &"):format(
-            table.concat(quoted, " "),
-            shell_quote(job.out),
-            shell_quote(job.status), shell_quote(job.status), shell_quote(job.status))
-
-        local ok = os_execute(cmd)
-        if ok ~= 0 and ok ~= true then
-            os_remove(job.out)
-            return false, "Failed to start git (is git installed in the image?)"
-        end
-
-        running[key] = true
-        core.log("action", ("[%s] %s started /update %s (%s)"):format(modname, name, what, path))
-        core.after(POLL_INTERVAL, poll, job)
-        return true, "[update] Running: " .. what .. "..."
+        return start_job(name, what, key, script, path, args)
     end,
 })
