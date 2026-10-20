@@ -2,6 +2,7 @@
 -- on a mod, or on the game the server is running.
 -- /update <name> pr <number|url> applies a pull request as local changes,
 -- /update <name> unpr <number> undoes it, /update <name> prs lists them.
+-- /update <name> branch lists branches, /update <name> branch <branch> switches.
 --
 -- Running git needs os.execute, which the mod sandbox removes. This mod must
 -- be listed in secure.trusted_mods so it can get the insecure environment.
@@ -22,6 +23,7 @@ local io_open = ie.io.open
 
 local UPDATE_SCRIPT = modpath .. "/update.sh"
 local PR_SCRIPT = modpath .. "/pr.sh"
+local BRANCH_SCRIPT = modpath .. "/branch.sh"
 local POLL_INTERVAL = 0.5 -- seconds
 local TIMEOUT = 300       -- seconds before we stop waiting on git
 
@@ -43,9 +45,12 @@ local RESULTS = {
     [15] = { level = "error", msg = "the PR can't be cleanly undone, nothing changed" },
     [16] = { level = "error", msg = "no git remote to fetch the PR from; pass its URL" },
     [17] = { level = "error", msg = "the PR has no changes to apply (already merged?)" },
+    [18] = { level = "error", msg = "no such branch" },
+    [19] = { level = "error", msg = "git checkout failed, nothing changed" },
+    [20] = { level = "error", msg = "could not fetch the remotes, and that branch isn't known here" },
 }
 
-local USAGE = "Usage: /update <mod_name|game_id> [pr <number|url> | unpr <number> | prs]"
+local USAGE = "Usage: /update <mod_name|game_id> [pr <number|url> | unpr <number> | prs | branch [<branch>]]"
 
 core.register_privilege("mod_update", {
     description = "Can update mods and the game from git with /update",
@@ -132,9 +137,9 @@ local function poll(job)
 end
 
 core.register_chatcommand("update", {
-    params = "<mod_name|game_id> [pr <number|url> | unpr <number> | prs]",
+    params = "<mod_name|game_id> [pr <number|url> | unpr <number> | prs | branch [<branch>]]",
     description = "Update a mod or the game from git (stash local changes, pull, pop them back),"
-        .. " or apply/undo/list pull requests applied as local changes",
+        .. " apply/undo/list pull requests applied as local changes, or list/switch branches",
     privs = { mod_update = true },
     func = function(name, param)
         local words = {}
@@ -170,6 +175,12 @@ core.register_chatcommand("update", {
             script, args, what = PR_SCRIPT, { "revert", number }, mod .. " undo PR #" .. number
         elseif action == "prs" and not arg then
             script, args, what = PR_SCRIPT, { "list" }, mod .. " PRs"
+        elseif action == "branch" then
+            if arg and not (arg:match("^[%w_./%-]+$") and arg:sub(1, 1) ~= "-") then
+                return false, "Invalid branch name: " .. arg
+            end
+            script, args, what = BRANCH_SCRIPT, { arg }, arg and (mod .. " branch " .. arg)
+                or (mod .. " branches")
         else
             return false, USAGE
         end

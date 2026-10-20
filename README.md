@@ -14,6 +14,20 @@ listing the conflicting files) and the mod is rolled back to the commit it was
 on, with your local changes restored, so it's exactly what was running before.
 If the pull fails, local changes are popped back and nothing changes.
 
+## Branches
+
+- `/update <name> branch` lists the current branch, and the local and remote
+  branches (after a `git fetch --all --prune`).
+- `/update <name> branch <branch>` switches to it and pulls it (fast-forward
+  only). A branch that only exists on a remote is created to track it. Local
+  changes are stashed first and popped back on the new branch.
+
+If the pull fails, or popping your local changes collides with the new
+branch, you're put back on the branch and commit you started on, with your
+local changes restored. A plain `/update` afterwards updates whichever branch
+is checked out. A game's submodules that differ between the two branches are
+updated too. Restart the server to load the new code.
+
 ## Pull requests
 
 - `/update <name> pr <number>` applies a PR from the `upstream` remote
