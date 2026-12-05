@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for ownership fix requests from mod_update (luanti_server2)
+
+[Path]
+PathExists=/root/dev/docker/luanti_server2/data/mod_data/mod_update/fix_request
+
+[Install]
+WantedBy=multi-user.target

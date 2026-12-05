@@ -1,0 +1,8 @@
+[Unit]
+Description=Fix mod and game file ownership for mod_update (luanti_server2)
+
+[Service]
+Type=oneshot
+# safe_dirs.sh writes root's global git config.
+Environment=HOME=/root
+ExecStart=/bin/sh /root/bin/fix_ownership.sh /root/dev/docker/luanti_server2/data
