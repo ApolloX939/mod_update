@@ -5,6 +5,9 @@
 -- /update <name> branch lists branches, /update <name> branch <branch> switches.
 -- /update install <url> [<folder>] git clones a new mod into the mods folder.
 --
+-- When files have the wrong owner, or after an install, the mod asks the host
+-- to chown them to 1000:1000 and mark them safe for git (see host/).
+--
 -- Running git needs os.execute, which the mod sandbox removes. This mod must
 -- be listed in secure.trusted_mods so it can get the insecure environment.
 
@@ -20,6 +23,7 @@ end
 local os_execute = ie.os.execute
 local os_tmpname = ie.os.tmpname
 local os_remove = ie.os.remove
+local os_rename = ie.os.rename
 local io_open = ie.io.open
 
 local UPDATE_SCRIPT = modpath .. "/update.sh"
@@ -28,17 +32,26 @@ local BRANCH_SCRIPT = modpath .. "/branch.sh"
 local INSTALL_SCRIPT = modpath .. "/install.sh"
 local POLL_INTERVAL = 0.5 -- seconds
 local TIMEOUT = 300       -- seconds before we stop waiting on git
+local FIX_TIMEOUT = tonumber(core.settings:get("mod_update.fix_timeout")) or 60
+
+-- Shared with the host's fixer (host/fix_ownership.sh).
+local FIX_DIR = core.get_mod_data_path()
+local FIX_REQUEST = FIX_DIR .. "/fix_request"
+local FIX_RESPONSE = FIX_DIR .. "/fix_response"
+core.mkdir(FIX_DIR)
+
+local NOT_GIT, WRONG_OWNER, CLONED_WRONG_OWNER = 2, 9, 23
 
 local RESULTS = {
     [0] = { level = "action", msg = "done" },
-    [2] = { level = "error",  msg = "not a git repository" },
+    [NOT_GIT] = { level = "error",  msg = "not a git repository" },
     [3] = { level = "error",  msg = "git stash failed, nothing changed" },
     [4] = { level = "error",  msg = "git pull failed, local changes restored" },
     [5] = { level = "error",  msg = "COLLISION between local changes and the update; rolled back to the previous version with local changes" },
     [6] = { level = "error",  msg = "git pull failed and local changes could not be restored; see git stash" },
     [7] = { level = "error",  msg = "COLLISION and the rollback failed; local changes kept in git stash" },
     [8] = { level = "error",  msg = "git is not installed in the server image" },
-    [9] = { level = "error",  msg = "no write permission on the .git folder (wrong file owner)" },
+    [WRONG_OWNER] = { level = "error",  msg = "no write permission on the repo (wrong file owner)" },
     [10] = { level = "error", msg = "updated, but git submodule update failed; see the output" },
     [11] = { level = "error", msg = "could not fetch the PR" },
     [12] = { level = "error", msg = "the PR doesn't apply cleanly here, nothing changed" },
@@ -52,7 +65,7 @@ local RESULTS = {
     [20] = { level = "error", msg = "could not fetch the remotes, and that branch isn't known here" },
     [21] = { level = "error", msg = "that folder already exists" },
     [22] = { level = "error", msg = "git clone failed" },
-    [23] = { level = "error", msg = "cloned, but the files aren't owned by 1000:1000 and couldn't be changed" },
+    [CLONED_WRONG_OWNER] = { level = "error", msg = "cloned, but the files aren't owned by 1000:1000 and couldn't be changed" },
     [24] = { level = "error", msg = "the mods folder isn't writable by the server user" },
 }
 
@@ -107,10 +120,8 @@ local function tell(name, text)
     end
 end
 
-local function finish(job, code, output)
+local function report(job, code, output)
     running[job.key] = nil
-    os_remove(job.out)
-    os_remove(job.status)
 
     local result = RESULTS[code] or { level = "error", msg = "unexpected exit code " .. tostring(code) }
     output = (output or ""):gsub("%s+$", "")
@@ -123,6 +134,83 @@ local function finish(job, code, output)
     if output ~= "" then
         tell(job.player, output)
     end
+end
+
+-- Callbacks waiting on the request in flight, nil when there is none.
+local fix_waiters = nil
+local fix_count = 0
+
+local function end_fix(ok, why)
+    local waiters = fix_waiters
+    fix_waiters = nil
+    os_remove(FIX_REQUEST)
+    for _, callback in ipairs(waiters) do
+        callback(ok, why)
+    end
+end
+
+local function poll_fix(id, waited)
+    local answered, result = (read_file(FIX_RESPONSE) or ""):match("^(%S+) (%a+)")
+    if answered == id then
+        end_fix(result == "ok", "the host could not fix the ownership, check its journal")
+    elseif waited >= FIX_TIMEOUT then
+        end_fix(false, "no answer from the host fixer (is it installed? see the README)")
+    else
+        core.after(POLL_INTERVAL, poll_fix, id, waited + POLL_INTERVAL)
+    end
+end
+
+-- Asks the host to chown mods and games to 1000:1000 and mark them safe for
+-- git, then calls callback(ok, why_not). Requests made meanwhile share it.
+local function request_fix(callback)
+    if fix_waiters then
+        fix_waiters[#fix_waiters + 1] = callback
+        return
+    end
+    fix_count = fix_count + 1
+    local id = ("%d-%d"):format(os.time(), fix_count)
+    local f = io_open(FIX_REQUEST .. ".tmp", "w")
+    if f then
+        f:write(id, "\n")
+        f:close()
+    end
+    if not f or not os_rename(FIX_REQUEST .. ".tmp", FIX_REQUEST) then
+        callback(false, "could not write " .. FIX_REQUEST)
+        return
+    end
+    fix_waiters = { callback }
+    core.after(POLL_INTERVAL, poll_fix, id, 0)
+end
+
+local launch -- defined below; a fixed job is launched again
+
+local function finish(job, code, output)
+    os_remove(job.out)
+    os_remove(job.status)
+    output = (output or ""):gsub("%s+$", "")
+
+    local wrong_owner = code == WRONG_OWNER or code == CLONED_WRONG_OWNER
+    local installed = job.script == INSTALL_SCRIPT and (code == 0 or code == CLONED_WRONG_OWNER)
+    if not (installed or (wrong_owner and not job.retried)) then
+        return report(job, code, output)
+    end
+
+    if wrong_owner then
+        tell(job.player, ("[update] %s: wrong file owner, asking the host to fix it..."):format(job.what))
+    end
+    request_fix(function(ok, why)
+        if not ok then
+            return report(job, code, output .. "\n" .. why)
+        end
+        local fixed = output .. "\nowned by 1000:1000 and marked safe for git"
+        if installed then
+            return report(job, 0, fixed)
+        end
+        job.retried = true
+        if not launch(job) then
+            report(job, code, fixed .. "\ncould not run it again")
+        end
+    end)
 end
 
 local function poll(job)
@@ -143,23 +231,17 @@ local function poll(job)
     core.after(POLL_INTERVAL, poll, job)
 end
 
--- Runs script (with the folder and args) in the background for a player.
--- Returns what the chat command returns.
-local function start_job(name, what, key, script, path, args)
-    local job = {
-        what = what,
-        key = key,
-        player = name,
-        out = os_tmpname(),
-        status = os_tmpname(),
-        waited = 0,
-    }
+-- Runs the job's script in the background. Returns false if it couldn't start.
+function launch(job)
+    job.out = os_tmpname()
+    job.status = os_tmpname()
+    job.waited = 0
     -- tmpname creates the status file; clear it so we only see the real exit code.
     os_remove(job.status)
 
     -- Run in the background so a slow pull doesn't freeze the server.
-    local quoted = { shell_quote(script), shell_quote(path) }
-    for _, a in ipairs(args) do
+    local quoted = { shell_quote(job.script), shell_quote(job.path) }
+    for _, a in ipairs(job.args) do
         quoted[#quoted + 1] = shell_quote(a)
     end
     local cmd = ("(sh %s > %s 2>&1; echo $? > %s.tmp && mv %s.tmp %s) &"):format(
@@ -170,12 +252,22 @@ local function start_job(name, what, key, script, path, args)
     local ok = os_execute(cmd)
     if ok ~= 0 and ok ~= true then
         os_remove(job.out)
+        return false
+    end
+    core.after(POLL_INTERVAL, poll, job)
+    return true
+end
+
+-- Runs script (with the folder and args) in the background for a player.
+-- Returns what the chat command returns.
+local function start_job(name, what, key, script, path, args)
+    local job = { what = what, key = key, player = name, script = script, path = path, args = args }
+    if not launch(job) then
         return false, "Failed to start git (is git installed in the image?)"
     end
 
     running[key] = true
     core.log("action", ("[%s] %s started /update %s (%s)"):format(modname, name, what, path))
-    core.after(POLL_INTERVAL, poll, job)
     return true, "[update] Running: " .. what .. "..."
 end
 

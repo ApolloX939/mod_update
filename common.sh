@@ -4,7 +4,7 @@
 # Exit codes:
 #   2  not a git repository
 #   8  git is not installed
-#   9  .git has files the server user cannot write
+#   9  files in the repo aren't the server user's
 
 # Run git with an identity (stash makes commits) and without the
 # "dubious ownership" check, since the container user may not match.
@@ -30,13 +30,16 @@ dir=$top
 gitdir=$(g rev-parse --absolute-git-dir)
 echo "repo: $dir"
 
-# Files in .git owned by another user (e.g. a pull run as root on the host)
+# Files owned by another user (e.g. a pull or an edit as root on the host)
 # make git fail halfway. Catch it before touching anything.
 # Check the owner, not the file mode: git makes its object files read-only
 # on purpose, so a "! -writable" test would flag every normal repo.
-bad=$(find "$gitdir" \( ! -user "$(id -u)" -o \( -type d ! -writable \) \) 2>/dev/null | head -n 5)
+bad=$({
+    find "$dir" "$gitdir" ! -user "$(id -u)"
+    find "$gitdir" -type d ! -writable
+} 2>/dev/null | head -n 5)
 if [ -n "$bad" ]; then
-    echo "some files in .git aren't owned by the server user ($(id -u):$(id -g)), e.g.:"
+    echo "some files in the repo aren't owned by the server user ($(id -u):$(id -g)), e.g.:"
     echo "$bad" | sed 's/^/  /'
     echo "fix on the host: sudo chown -R $(id -u):$(id -g) <host folder of $dir>"
     exit 9

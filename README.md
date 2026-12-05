@@ -27,11 +27,46 @@ like `my-mod`.
   transports (`ext::`) are refused. Submodules are cloned too.
 - It refuses an existing folder, and removes a failed clone.
 - If the server runs as root, it `chown`s the files; as 1000:1000 it already
-  owns what it cloned. If neither gives `1000:1000`, it says so, with the
-  `chown` to run on the host.
+  owns what it cloned. Either way the host fixer (below) is then asked to
+  make sure of the owner and to mark the folder safe for git.
 - The mod isn't loaded yet: enable `load_mod_<folder> = true` in the world's
   `world.mt` and restart the server. A mod that needs a private repo needs
   ssh keys the server user can use.
+
+## Wrong file owners
+
+Running git or editing files as root on the host leaves files the server
+(1000:1000) can't change. When `/update` finds that, and after every install,
+the mod writes `mod_data/mod_update/fix_request`. On the host, a systemd path
+unit then runs `host/fix_ownership.sh` as root, which `chown`s the data
+folder's `mods` and `games` to `1000:1000`, marks each folder in them as a git
+`safe.directory` with `host/safe_dirs.sh`, and answers. The mod then runs the
+update once more.
+
+Install it on the host as root, from this folder:
+
+    install -m 755 host/fix_ownership.sh host/safe_dirs.sh /root/bin/
+    install -m 644 host/mod-update-fix-ownership.service host/mod-update-fix-ownership.path /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now mod-update-fix-ownership.path
+
+The unit files name `/root/dev/docker/luanti_server2/data`; change that for
+another server. The scripts are copied out of the mod on purpose: the server
+user can write to the mod folder, so root must not run anything from it. Copy
+them again after they change.
+
+`safe.directory` makes root's git trust repos the server user can write to,
+including their config and hooks. If the server were compromised, running git
+as root in one of them could run its code. `sudo -u '#1000' git ...` avoids
+that.
+
+Without the fixer, `/update` waits `mod_update.fix_timeout` seconds (60) and
+then reports the wrong owner as before.
+
+## Tests
+
+`tests/run.sh` runs the shell scripts, and `init.lua` in a headless Luanti,
+in Docker containers.
 
 ## Branches
 

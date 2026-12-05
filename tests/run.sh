@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the shell tests in a Linux container as a non-root user.
+# Runs the tests in Linux containers: shell scripts, and init.lua in Luanti.
 # Usage: tests/run.sh (from anywhere; needs docker).
 cd "$(dirname "$0")/.." || exit 1
 dir=$(pwd -W 2>/dev/null || pwd)
@@ -17,4 +17,5 @@ run() { # run <user> <find pattern> <skip pattern>
 status=0
 run 1000:1000 'test_*.sh' 'test_root_*' || status=1
 run 0:0 'test_root_*.sh' '' || status=1
+MSYS_NO_PATHCONV=1 docker run --rm --user 1000:1000 -v "$dir:/src:ro" --entrypoint sh     "${LUANTI_IMAGE:-ghcr.io/luanti-org/luanti:5.18.0}" -c     'echo mod/test_mod.sh; sh /src/tests/mod/test_mod.sh' || status=1
 exit $status

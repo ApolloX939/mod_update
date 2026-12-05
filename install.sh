@@ -38,6 +38,14 @@ if ! git -c safe.directory='*' -c protocol.ext.allow=never -c protocol.file.allo
 fi
 echo "cloned $url into $target"
 
+if [ -f "$target/mod.conf" ] || [ -f "$target/init.lua" ]; then
+    echo "to use it: enable load_mod_$folder = true in the world's world.mt, then restart the server"
+elif [ -f "$target/modpack.conf" ] || [ -f "$target/modpack.txt" ]; then
+    echo "a modpack: enable each of its mods in world.mt, then restart the server"
+else
+    echo "warning: no mod.conf or init.lua in it; is it a mod?"
+fi
+
 # Root can chown; the server user already owns what it cloned. Either way,
 # end up with everything owned by 1000:1000.
 chown -R "$OWNER" "$target" 2>/dev/null
@@ -50,11 +58,4 @@ if [ -n "$bad" ]; then
 fi
 echo "owned by $OWNER"
 
-if [ -f "$target/mod.conf" ] || [ -f "$target/init.lua" ]; then
-    echo "to use it: enable load_mod_$folder = true in the world's world.mt, then restart the server"
-elif [ -f "$target/modpack.conf" ] || [ -f "$target/modpack.txt" ]; then
-    echo "a modpack: enable each of its mods in world.mt, then restart the server"
-else
-    echo "warning: no mod.conf or init.lua in it; is it a mod?"
-fi
 exit 0
