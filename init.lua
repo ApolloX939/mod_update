@@ -71,6 +71,7 @@ local RESULTS = {
 
 local USAGE = "Usage: /update <mod_name|game_id> [pr <number|url> | unpr <number> | prs | branch [<branch>]]"
     .. " or /update install <git url> [<folder>]"
+    .. " or /update mods | enable|disable <mod|modpack> [<mod> ...|all]"
 
 core.register_privilege("mod_update", {
     description = "Can update mods and the game from git with /update",
@@ -271,7 +272,7 @@ local function start_job(name, what, key, script, path, args)
     return true, "[update] Running: " .. what .. "..."
 end
 
--- /update mods and enable: see mods.lua.
+-- /update mods, enable and disable: see mods.lua.
 local manage_mods = assert(loadfile(modpath .. "/mods.lua"))({
     ie = ie, modname = modname, modpath = modpath, game = game, shell_quote = shell_quote,
 })
@@ -314,9 +315,10 @@ end
 
 core.register_chatcommand("update", {
     params = "<mod_name|game_id> [pr <number|url> | unpr <number> | prs | branch [<branch>]]"
-        .. " | install <git url> [<folder>]",
+        .. " | install <git url> [<folder>] | mods | enable|disable <mod|modpack> [<mod> ...|all]",
     description = "Install a mod from a git url, or update a mod or the game from git (stash local changes, pull, pop them back),"
-        .. " apply/undo/list pull requests applied as local changes, or list/switch branches",
+        .. " apply/undo/list pull requests applied as local changes, list/switch branches,"
+        .. " or list, enable and disable mods in world.mt",
     privs = { mod_update = true },
     func = function(name, param)
         local words = {}
@@ -324,7 +326,7 @@ core.register_chatcommand("update", {
             words[#words + 1] = w
         end
         local mod, action, arg = words[1], words[2], words[3]
-        if mod == "mods" or mod == "enable" then
+        if mod == "mods" or mod == "enable" or mod == "disable" then
             return manage_mods(name, words)
         end
         if mod == "install" then

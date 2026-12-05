@@ -29,9 +29,32 @@ like `my-mod`.
 - If the server runs as root, it `chown`s the files; as 1000:1000 it already
   owns what it cloned. Either way the host fixer (below) is then asked to
   make sure of the owner and to mark the folder safe for git.
-- The mod isn't loaded yet: enable `load_mod_<folder> = true` in the world's
-  `world.mt` and restart the server. A mod that needs a private repo needs
+- The mod isn't loaded yet: `/update enable <folder>` (below) and restart
+  the server. A mod that needs a private repo needs
   ssh keys the server user can use.
+
+## Enabling and disabling mods
+
+These edit the `load_mod_<name>` lines of the world's `world.mt`; restart the
+server to apply them.
+
+- `/update mods` lists the installed mods and whether each is on.
+- `/update enable <mod>` also enables everything it depends on. If a
+  dependency isn't installed, nothing changes.
+- `/update enable <modpack>` only lists the pack's mods. Name the ones you
+  want, e.g. `/update enable unified_money um_core um_backend_plain`, or say
+  `all`. Not every pack works with all its mods on.
+- `/update disable <mod>` sets it to `false`. It is refused while an enabled
+  mod depends on it; disabling dependencies is left to you.
+- `/update disable <modpack>` disables every mod in it; name mods to disable
+  only those.
+
+Optional dependencies are ignored, and conflicts between mods that aren't
+declared as dependencies can't be detected. Mods in the game or `worldmods`
+are always loaded. `mod_update` won't disable itself. If a mod you enable
+looks like it needs `secure.trusted_mods` or `secure.http_mods`, you're told;
+`minetest.conf` is never edited. The previous `world.mt` is saved as
+`world.mt.bak-mod_update`.
 
 ## Wrong file owners
 

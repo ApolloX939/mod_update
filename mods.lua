@@ -1,4 +1,4 @@
--- /update mods and /update enable: which installed mods the world loads, kept
+-- /update mods, enable and disable: which installed mods the world loads, kept
 -- in the load_mod_ lines of world.mt.
 --
 -- world.mt also holds database passwords: never log or send its contents.
@@ -35,8 +35,8 @@ local function split_list(s)
 end
 
 local function conf_value(text, key)
-    return ("\n" .. (text or "")):match("\n[ \t]*" .. key .. "[ \t]*=[ \t]*([^\r\n]-)[ \t]*[\r\n]")
-        or ("\n" .. (text or "")):match("\n[ \t]*" .. key .. "[ \t]*=[ \t]*([^\r\n]-)[ \t]*$")
+    return ("\n" .. (text or "") .. "\n")
+        :match("\n[ \t]*" .. key .. "[ \t]*=[ \t]*([^\r\n]-)[ \t]*\r?\n")
 end
 
 local function hard_depends(dir, conf)
@@ -89,11 +89,14 @@ local function scan(root)
                     folder = folder, dir = dir, pack = pack_at[parent],
                     depends = hard_depends(dir, conf),
                 }
-                mods[#mods + 1] = mod
-                local pack = mod.pack
-                while pack do
-                    pack.mods[#pack.mods + 1] = mod
-                    pack = pack.parent
+                -- Luanti won't load other names, and they'd confuse world.mt edits.
+                if mod.name:match("^[%w_]+$") then
+                    mods[#mods + 1] = mod
+                    local pack = mod.pack
+                    while pack do
+                        pack.mods[#pack.mods + 1] = mod
+                        pack = pack.parent
+                    end
                 end
             end
         end
@@ -127,13 +130,14 @@ local function survey()
     end
     -- Mods in the game or the world's worldmods are always loaded.
     local always = {}
-    for _, root in ipairs({ env.game.path .. "/mods", core.get_worldpath() .. "/worldmods" }) do
-        for _, mod in ipairs((scan(root))) do
+    local worldmods = scan(core.get_worldpath() .. "/worldmods")
+    for _, list in ipairs({ scan(env.game.path .. "/mods"), worldmods }) do
+        for _, mod in ipairs(list) do
             always[mod.name] = true
         end
     end
     return { text = text, enabled = enabled, mods = mods, packs = packs,
-        by_name = by_name, always = always }
+        by_name = by_name, always = always, worldmods = worldmods }
 end
 
 -- A mod or modpack by its name, else by its folder.
@@ -304,7 +308,47 @@ local function enable(state, selected)
     return true, table.concat(lines, "\n")
 end
 
-local actions = { enable = enable }
+local function disable(state, selected)
+    local off, changed = {}, {}
+    for _, mod in ipairs(selected) do
+        if mod.name == env.modname then
+            return false, "not disabling " .. env.modname
+                .. ": you couldn't enable anything again from the game"
+        end
+        off[mod.name] = true
+        if state.enabled[mod.name] then
+            changed[#changed + 1] = mod
+        end
+    end
+    if #changed == 0 then
+        return true, "already disabled"
+    end
+
+    -- A server with a missing hard dependency doesn't start.
+    local needed = {}
+    local function check(mod)
+        for _, dep in ipairs(mod.depends) do
+            if off[dep] and state.enabled[dep] and not state.always[dep] then
+                needed[#needed + 1] = mod.name .. " needs " .. dep
+            end
+        end
+    end
+    for _, mod in ipairs(state.mods) do
+        if state.enabled[mod.name] and not off[mod.name] then check(mod) end
+    end
+    for _, mod in ipairs(state.worldmods) do check(mod) end
+    if #needed > 0 then
+        table.sort(needed)
+        return false, "nothing changed, disable these first (or too):\n" .. table.concat(needed, "\n")
+    end
+
+    local ok, why = write_world(state.text, names_of(changed), "false")
+    if not ok then return false, why end
+    return true, "disabled: " .. table.concat(names_of(changed), ", ")
+        .. "\nrestart the server to apply the changes"
+end
+
+local actions = { enable = enable, disable = disable }
 
 -- words: the command's words, e.g. { "enable", "money", "um_core" }.
 return function(player, words)
@@ -317,7 +361,7 @@ return function(player, words)
         return list(state)
     end
     if not actions[action] or not target then
-        return false, "Usage: /update mods | enable <mod|modpack> [<mod> ...|all]"
+        return false, "Usage: /update mods | enable|disable <mod|modpack> [<mod> ...|all]"
     end
     local choices = { unpack(words, 3) }
     local selected, ok, answer = select_mods(state, action, target, choices)

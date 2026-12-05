@@ -102,4 +102,39 @@ server "mods"
 check "mods: shows state" "yes yes" "$(logged '[on]  mod_update') $(logged '[off] app')"
 show_on_failure
 
+reset_world
+server "enable money um_plain"
+server "disable um_core"
+check "disable needed mod: refused" true "$(setting um_core)"
+check "disable needed mod: names who needs it" yes "$(logged 'um_plain needs um_core')"
+
+server "disable um_plain"
+check "disable: set to false" false "$(setting um_plain)"
+check "disable: dependency stays on" true "$(setting um_core)"
+check "disable: other lines kept" "# keep me" "$(grep '^#' "$w/world/world.mt")"
+show_on_failure
+
+server "enable money um_plain"
+server "disable money um_core um_plain"
+check "disable several of a modpack" "false false" "$(setting um_core) $(setting um_plain)"
+
+server "enable money all"
+server "disable money"
+check "disable modpack: all off" "false false false false" \
+    "$(setting um_core) $(setting um_plain) $(setting um_dummy) $(setting um_dump)"
+check "disable modpack: never-listed mods not added" "" "$(setting secret)"
+
+server "disable mod_update"
+check "disable mod_update: refused" true "$(setting mod_update)"
+
+server "disable app"
+check "disable what is off: nothing to do" yes "$(logged 'already disabled')"
+server
+check "server still starts after disabling" yes "$(logged 'loaded mod_update;')"
+
+reset_world
+echo "load_mod_um_core = mods/money/um_core" >> "$w/world/world.mt"
+server "disable um_core"
+check "disable a mod enabled by path" false "$(setting um_core)"
+
 exit $failed

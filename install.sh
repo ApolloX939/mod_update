@@ -39,9 +39,9 @@ fi
 echo "cloned $url into $target"
 
 if [ -f "$target/mod.conf" ] || [ -f "$target/init.lua" ]; then
-    echo "to use it: enable load_mod_$folder = true in the world's world.mt, then restart the server"
+    echo "to use it: /update enable $folder, then restart the server"
 elif [ -f "$target/modpack.conf" ] || [ -f "$target/modpack.txt" ]; then
-    echo "a modpack: enable each of its mods in world.mt, then restart the server"
+    echo "a modpack: /update enable $folder lists its mods"
 else
     echo "warning: no mod.conf or init.lua in it; is it a mod?"
 fi
