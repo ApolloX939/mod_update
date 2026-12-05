@@ -1,4 +1,4 @@
-# Shared setup for update.sh and pr.sh (sourced, not run).
+# Shared setup for update.sh, branch.sh and pr.sh (sourced, not run).
 # Expects $dir. Sets $dir to the repo's top folder and $gitdir to its .git.
 #
 # Exit codes:
@@ -41,6 +41,24 @@ if [ -n "$bad" ]; then
     echo "fix on the host: sudo chown -R $(id -u):$(id -g) <host folder of $dir>"
     exit 9
 fi
+
+# Stashes local changes, untracked files included. Sets $stashed to 1 only if a
+# stash entry was really made: with changes only inside a submodule, git saves
+# nothing yet succeeds, and popping then would apply someone's older stash.
+# Exits 3 if stashing fails.
+stash_local() {
+    stashed=0
+    [ -n "$(g status --porcelain)" ] || return 0
+    echo "local changes found, stashing"
+    stash_before=$(g rev-parse -q --verify refs/stash)
+    g stash push -q --include-untracked -m "mod_update $(date -u +%Y-%m-%dT%H:%M:%SZ)" || {
+        echo "git stash failed"
+        exit 3
+    }
+    if [ "$(g rev-parse -q --verify refs/stash)" != "$stash_before" ]; then
+        stashed=1
+    fi
+}
 
 # Saved patches of applied PRs (see pr.sh).
 store=$gitdir/mod_update

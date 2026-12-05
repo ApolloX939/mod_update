@@ -57,18 +57,10 @@ fi
 before_full=$(g rev-parse HEAD)
 before_branch=$(g symbolic-ref -q --short HEAD)
 before=$(g rev-parse --short HEAD)
-stashed=0
 
 # Stash even when already on the branch: a failed pull ends in go_back, which
 # resets and cleans the tree.
-if [ -n "$(g status --porcelain)" ]; then
-    echo "local changes found, stashing"
-    g stash push -q --include-untracked -m "mod_update $(date -u +%Y-%m-%dT%H:%M:%SZ)" || {
-        echo "git stash failed"
-        exit 3
-    }
-    stashed=1
-fi
+stash_local
 
 if [ "$before_branch" = "$want" ]; then
     echo "already on $want"
