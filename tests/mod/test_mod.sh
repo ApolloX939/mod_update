@@ -9,7 +9,7 @@ scenario() {
     rm -rf "$w"
     mkdir -p "$w/home" "$w/games/testgame" "$w/world/worldmods/mod_update"
     mod=$w/world/worldmods/mod_update
-    cp "$src/init.lua" "$src/mod.conf" "$mod/"
+    cp "$src"/*.lua "$src/mod.conf" "$mod/"
     cp -r "$src/tests/mod/harness" "$w/world/worldmods/"
     echo "$2" | tr ' ' '\n' > "$w/codes"
     : > "$w/calls"

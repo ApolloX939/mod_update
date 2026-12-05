@@ -271,6 +271,11 @@ local function start_job(name, what, key, script, path, args)
     return true, "[update] Running: " .. what .. "..."
 end
 
+-- /update mods and enable: see mods.lua.
+local manage_mods = assert(loadfile(modpath .. "/mods.lua"))({
+    ie = ie, modname = modname, modpath = modpath, game = game, shell_quote = shell_quote,
+})
+
 -- Folder names a clone can go in; mod names are [a-z0-9_].
 local function folder_of(url, given)
     local folder = given or url:match("([^/:]+)/*$") or ""
@@ -319,6 +324,9 @@ core.register_chatcommand("update", {
             words[#words + 1] = w
         end
         local mod, action, arg = words[1], words[2], words[3]
+        if mod == "mods" or mod == "enable" then
+            return manage_mods(name, words)
+        end
         if mod == "install" then
             return install(name, words[2], words[3], #words)
         end

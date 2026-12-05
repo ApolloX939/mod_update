@@ -17,5 +17,10 @@ run() { # run <user> <find pattern> <skip pattern>
 status=0
 run 1000:1000 'test_*.sh' 'test_root_*' || status=1
 run 0:0 'test_root_*.sh' '' || status=1
-MSYS_NO_PATHCONV=1 docker run --rm --user 1000:1000 -v "$dir:/src:ro" --entrypoint sh     "${LUANTI_IMAGE:-ghcr.io/luanti-org/luanti:5.18.0}" -c     'echo mod/test_mod.sh; sh /src/tests/mod/test_mod.sh' || status=1
+MSYS_NO_PATHCONV=1 docker run --rm --user 1000:1000 -v "$dir:/src:ro" --entrypoint sh     "${LUANTI_IMAGE:-ghcr.io/luanti-org/luanti:5.18.0}" -c     'status=0
+    for t in /src/tests/mod/test_*.sh; do
+        echo "mod/$(basename "$t")"
+        sh "$t" || status=1
+    done
+    exit $status' || status=1
 exit $status
